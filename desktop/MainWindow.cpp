@@ -18,6 +18,7 @@
 #include <QSizePolicy>
 #include <QLabel>
 #include <QMessageBox>
+#include <QInputDialog>
 #include <QPainter>
 #include <QPolygon>
 #include <QPushButton>
@@ -32,8 +33,6 @@
 #include <utility>
 
 namespace {
-// The main window has a dark Qt style sheet. A native QMessageBox can inherit
-// white label text while retaining a white platform dialog background.
 void showWarning(QWidget* parent, const QString& title, const QString& message) {
     QMessageBox dialog(QMessageBox::Warning, title, message, QMessageBox::Ok, parent);
     dialog.setStyleSheet(R"QSS(
@@ -57,7 +56,6 @@ QStringList missingModelFiles(const QString& directory) {
     return missing;
 }
 
-// Vector-drawn icons at 2x DPI: no platform-dependent glyphs or file resources.
 QIcon toolbarIcon(bool camera, bool refresh) {
     QPixmap pixels(44, 44);
     pixels.fill(Qt::transparent);
@@ -93,9 +91,6 @@ QIcon toolbarIcon(bool camera, bool refresh) {
     return QIcon(pixels);
 }
 
-// Paint the video icons ourselves: platform standard icons can have dark
-// foregrounds on Windows even when QSS specifies white text. Qt owns the
-// resulting, implicitly shared icon pixels; no images are allocated per frame.
 enum class VideoGlyph { ToStart, Play, Pause, ToEnd };
 
 QPixmap paintVideoGlyph(VideoGlyph glyph, const QColor& ink) {
@@ -135,7 +130,6 @@ QIcon videoGlyphIcon(VideoGlyph glyph) {
 }
 
 const QIcon& cachedVideoGlyphIcon(VideoGlyph glyph) {
-    // Bounded, immutable Qt icons: state updates never rebuild pixmaps.
     static const QIcon startIcon = videoGlyphIcon(VideoGlyph::ToStart);
     static const QIcon playIcon = videoGlyphIcon(VideoGlyph::Play);
     static const QIcon pauseIcon = videoGlyphIcon(VideoGlyph::Pause);
@@ -146,14 +140,9 @@ const QIcon& cachedVideoGlyphIcon(VideoGlyph glyph) {
     case VideoGlyph::Pause:   return pauseIcon;
     case VideoGlyph::ToEnd:  return endIcon;
     }
-    return playIcon; // Keep compilers happy if a new enum value is introduced.
+    return playIcon;
 }
 
-// The Windows/Qt native spin arrows can have a tiny (or incorrectly styled)
-// hit rectangle when QSS adds borders and padding to QAbstractSpinBox. Keep
-// the actual spin box as the single source of truth and use explicit, fixed-
-// width Qt buttons for dependable hit targets on Windows, Linux and HiDPI.
-// Everything is parent-owned; no per-click allocation or duplicate setting.
 QWidget* makeSteppingControl(QWidget* parent, QAbstractSpinBox* spin,
                              const QString& settingName) {
     auto* control = new QWidget(parent);
@@ -178,7 +167,7 @@ QWidget* makeSteppingControl(QWidget* parent, QAbstractSpinBox* spin,
         button->setFixedWidth(28);
         button->setMinimumHeight(16);
         button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-        button->setFocusPolicy(Qt::NoFocus); // Preserve keyboard input focus in the spin box.
+        button->setFocusPolicy(Qt::NoFocus);
         button->setAutoRepeat(true);
         button->setAutoRepeatDelay(400);
         button->setAutoRepeatInterval(100);
@@ -192,8 +181,6 @@ QWidget* makeSteppingControl(QWidget* parent, QAbstractSpinBox* spin,
     down->setAccessibleName("Decrease " + settingName);
     row->addLayout(column);
 
-    // Use the spin box's stepUp/stepDown to retain its clamping, decimal
-    // precision, keyboard editing, and the existing valueChanged connections.
     QObject::connect(up, &QToolButton::clicked, spin, [spin] { spin->stepUp(); });
     QObject::connect(down, &QToolButton::clicked, spin, [spin] { spin->stepDown(); });
 
@@ -234,7 +221,7 @@ ImageView::ImageView(QWidget* parent) : QWidget(parent) {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 }
 void ImageView::setImage(QImage image) {
-    image_ = std::move(image); // Qt implicitly shared image releases previous pixels here.
+    image_ = std::move(image);
     update();
 }
 void ImageView::paintEvent(QPaintEvent*) {
@@ -343,7 +330,7 @@ MainWindow::MainWindow() {
                         "The selected directory is missing:\n" + missing.join("\n") +
                         "\n\nSelect the folder containing all four model files "
                         "(for example, models/yolo26n_ncnn_model).");
-            return; // Preserve the previously selected, potentially working model.
+            return;
         }
         model_ = selected;
         modelLabel_->setText("Selected: " + QFileInfo(model_).fileName());
@@ -363,6 +350,17 @@ MainWindow::MainWindow() {
                                                           "Videos (*.mp4 *.avi *.mkv *.mov *.wmv)");
         if (!path.isEmpty()) start(FrameWorker::Source::Video, path);
     });
+
+    addButton("Open IP Camera", [this] {
+        bool ok;
+        QString text = QInputDialog::getText(this, tr("Mở luồng mạng camera"),
+                                             tr("Nhập RTSP Link (ví dụ: rtsp://admin:12345678@192.168.1.15:554/onvif1):"),
+                                             QLineEdit::Normal, "rtsp://admin:doandiem4.0@192.168.0.4:554/onvif1", &ok);
+        if (ok && !text.isEmpty()) {
+            start(FrameWorker::Source::Camera, text);
+        }
+    });
+
     cameraCombo_ = new QComboBox(content);
     cameraCombo_->setMinimumWidth(130);
     cameraCombo_->setMaximumWidth(270);
@@ -386,7 +384,7 @@ MainWindow::MainWindow() {
                 if (thread_ && !restart_ && !closing_ && stopFlag_ && !stopFlag_->load() &&
                     activeSource_ == FrameWorker::Source::Camera &&
                     !cameraCombo_->currentData().toString().isEmpty())
-                    start(FrameWorker::Source::Camera); // Switch camera without opening another capture concurrently.
+                    start(FrameWorker::Source::Camera); 
             });
 
     auto* workspace = new QHBoxLayout;
@@ -402,8 +400,6 @@ MainWindow::MainWindow() {
     workspace->addWidget(panel);
     root->addLayout(workspace, 1);
 
-    // Embedded, Qt-owned playback bar. VideoCapture remains worker-thread-only;
-    // no separate QMediaPlayer decoder or duplicated video frame buffer.
     videoBar_ = new QWidget(content);
     videoBar_->setObjectName("videoBar");
     auto* videoLayout = new QVBoxLayout(videoBar_);
@@ -458,7 +454,7 @@ MainWindow::MainWindow() {
         if (videoPlayback_ && thread_ && activeSource_ == FrameWorker::Source::Video) {
             setVideoPaused(!videoPlayback_->isPaused());
         } else if (hasSource_ && lastSource_ == FrameWorker::Source::Video && !thread_) {
-            start(FrameWorker::Source::Video, lastPath_); // Replay after EOF/Stop.
+            start(FrameWorker::Source::Video, lastPath_); 
         }
     });
     connect(videoStartButton_, &QToolButton::clicked, this, [this] { seekVideo(0); });
@@ -499,8 +495,6 @@ MainWindow::MainWindow() {
     iou_ = makeFloat(1, "IoU", 0.45);
     form->addWidget(new QLabel("Max detections", settingsBox), 2, 0);
     maxDetections_ = new QSpinBox(settingsBox);
-    // The current detection core caps post-NMS results at 300; higher UI
-    // values would be misleading until that backend limit is changed.
     maxDetections_->setRange(1, 300);
     maxDetections_->setValue(300);
     form->addWidget(makeSteppingControl(settingsBox, maxDetections_, "Max detections"), 2, 1);
@@ -582,7 +576,6 @@ MainWindow::MainWindow() {
     filterLayout->addWidget(scroll);
     right->addWidget(filterBox, 1);
 
-    // CPU worker count is kept accessible without changing the screenshot's main panel.
     threads_ = new QSpinBox(panel);
     threads_->setRange(1, 32);
     threads_->setValue(4);
@@ -598,7 +591,6 @@ MainWindow::MainWindow() {
 MainWindow::~MainWindow() {
     if (stopFlag_) stopFlag_->store(true);
     if (videoPlayback_) videoPlayback_->wake();
-    // Normally closeEvent defers destruction until QThread::finished.
     if (thread_) thread_->wait();
 }
 
@@ -624,7 +616,6 @@ void MainWindow::refreshCameras() {
     for (int i = 0; i < cameraDevices_.size(); ++i) {
         const auto& d = cameraDevices_[i];
         QString label = d.name;
-        // Duplicate human-readable names are disambiguated without showing OpenCV indices.
         int duplicate = 0;
         for (int j = 0; j <= i; ++j) if (cameraDevices_[j].name == d.name) ++duplicate;
         if (duplicate > 1) label += QString(" (%1)").arg(duplicate);
@@ -648,7 +639,6 @@ void MainWindow::startCamera() {
         stop();
         return;
     }
-    // Re-query before opening: hot-plug may have moved DirectShow enumeration slots.
     refreshCameras();
     if (cameraCombo_->currentData().toString().isEmpty()) {
         statusBar()->showMessage("No camera available; connect a device and refresh");
@@ -686,17 +676,21 @@ void MainWindow::start(FrameWorker::Source source, const QString& path) {
     req.settings = settings_;
     if (source == FrameWorker::Source::Video)
         req.playback = std::make_shared<VideoPlayback>();
+        
     if (source == FrameWorker::Source::Camera) {
-        const QString wanted = cameraCombo_->currentData().toString();
-        const auto found = std::find_if(cameraDevices_.cbegin(), cameraDevices_.cend(),
-                         [&](const CameraDevice& d) { return d.id == wanted; });
-        if (found == cameraDevices_.cend()) {
-            statusBar()->showMessage("Selected camera has been disconnected");
-            return;
+        if (path.isEmpty()) { 
+            const QString wanted = cameraCombo_->currentData().toString();
+            const auto found = std::find_if(cameraDevices_.cbegin(), cameraDevices_.cend(),
+                             [&](const CameraDevice& d) { return d.id == wanted; });
+            if (found == cameraDevices_.cend()) {
+                statusBar()->showMessage("Selected camera has been disconnected");
+                return;
+            }
+            req.cameraId = found->id;
+            req.cameraIndex = found->backendIndex;
         }
-        req.cameraId = found->id;
-        req.cameraIndex = found->backendIndex;
     }
+    
     lastSource_ = source;
     lastPath_ = path;
     hasSource_ = true;
@@ -723,9 +717,6 @@ void MainWindow::stop() {
 }
 
 void MainWindow::refreshWindow() {
-    // GUI repaints only while the event loop is responsive. Restart the worker
-    // asynchronously so the next result reflects current live settings; the
-    // existing launch/restart path releases the old capture before reopening.
     viewer_->update();
     if (closing_) return;
     if (!hasSource_) {
@@ -733,7 +724,7 @@ void MainWindow::refreshWindow() {
         return;
     }
     if (lastSource_ == FrameWorker::Source::Camera &&
-        cameraCombo_->currentData().toString().isEmpty()) {
+        cameraCombo_->currentData().toString().isEmpty() && lastPath_.isEmpty()) {
         statusBar()->showMessage("Camera disconnected; refresh the camera list first");
         return;
     }
@@ -761,9 +752,6 @@ void MainWindow::updateCameraButton() {
 
 void MainWindow::launch(FrameWorker::Request req) {
     if (classModelDirectory_ != req.modelDirectory) {
-        // Do this only AFTER the previous worker has exited. Otherwise a
-        // new model can process its first (possibly only) frame using class
-        // exclusions belonging to a different model's class-ID mapping.
         clearPresentation();
         showClasses({}, req.modelDirectory);
     }
@@ -820,7 +808,7 @@ void MainWindow::launch(FrameWorker::Request req) {
     connect(worker, &FrameWorker::error, this,
             [this, modelDirectory](const QString& message, int generation) {
                 if (generation == generation_ && !closing_) {
-                    clearPresentation(); // Never show old boxes as a failed run's result.
+                    clearPresentation(); 
                     if (classModelDirectory_ != modelDirectory)
                         showClasses({}, modelDirectory);
                     statusBar()->showMessage("Error: " + message);
@@ -861,7 +849,7 @@ void MainWindow::seekVideo(qint64 positionMs) {
         !videoSeekable_ || videoDurationMs_ <= 0 ||
         (stopFlag_ && stopFlag_->load())) return;
     const qint64 target = std::clamp<qint64>(positionMs, 0, videoDurationMs_ - 1);
-    displayVideoPosition(target); // Instant UI feedback; decoder reports its actual position later.
+    displayVideoPosition(target); 
     videoPlayback_->seek(target);
 }
 
@@ -912,8 +900,6 @@ void MainWindow::clearPresentation() {
 }
 
 void MainWindow::showClasses(const QStringList& names, const QString& modelDirectory) {
-    // Class IDs refer to a particular model. Identical class names in another
-    // model directory must not silently inherit exclusions from the old model.
     if (classNames_ == names && classModelDirectory_ == modelDirectory) return;
     classNames_ = names;
     classModelDirectory_ = modelDirectory;
@@ -934,7 +920,6 @@ void MainWindow::showClasses(const QStringList& names, const QString& modelDirec
         layout->addWidget(new QLabel("No classes", classContent_));
     } else {
         for (int id = 0; id < names.size(); ++id) {
-            // Display zero-based model class IDs, e.g. "33  kite".
             auto* item = new QCheckBox(QString("%1  %2").arg(id).arg(names.at(id)), classContent_);
             item->setChecked(true);
             item->setToolTip(QString("Class ID: %1").arg(id));
@@ -972,7 +957,6 @@ void MainWindow::filterClasses(const QString& query) {
 }
 
 void MainWindow::setAllClassesChecked(bool enabled) {
-    // Bulk changes use one short lock and suppress per-widget notifications.
     {
         std::scoped_lock lock(settings_->classesMutex);
         settings_->excludedClasses.clear();

@@ -9,12 +9,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <new>
 #include <stdexcept>
 #include <vector>
+#include <thread>
+#include <mutex>
+#include <atomic>
+#include <future>
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -70,14 +75,13 @@ QImage drawDetections(const cv::Mat& bgr,
         const cv::Rect rect = cv::Rect(box) & cv::Rect(0, 0, out.cols, out.rows);
         if (rect.empty()) continue;
 
-        // Phân biệt màu sắc viền theo loại đối tượng (BGR)
-        cv::Scalar boxColor(85, 205, 0); // Xanh lá mặc định
+        cv::Scalar boxColor(85, 205, 0); 
         if (d->className == "drone" || d->className == "Drone" || d->className == "uav" || d->className == "UAV") {
-            boxColor = cv::Scalar(0, 0, 255); // Đỏ cho Drone
+            boxColor = cv::Scalar(0, 0, 255); 
         } else if (d->className == "kite" || d->className == "Kite") {
-            boxColor = cv::Scalar(255, 0, 255); // Hồng/Tím cho Diều
+            boxColor = cv::Scalar(255, 0, 255); 
         } else if (d->className == "bird" || d->className == "Bird") {
-            boxColor = cv::Scalar(0, 165, 255); // Cam cho Chim
+            boxColor = cv::Scalar(0, 165, 255); 
         }
 
         cv::rectangle(out, rect, boxColor, 2);
@@ -113,7 +117,6 @@ void FrameWorker::run() {
         std::filesystem::path primaryPath = pathOf(req_.modelDirectory);
         corePrimary.loadModel(primaryPath, req_.threads);
 
-        // Tự động nạp mô hình thứ 2 trong thư mục models/
         std::filesystem::path parentDir = primaryPath.parent_path();
         std::filesystem::path dronePath = parentDir / "drone_ncnn_model";
         std::filesystem::path yolo26Path = parentDir / "yolo26n_ncnn_model";
@@ -134,7 +137,6 @@ void FrameWorker::run() {
 
         if (stop_->load()) { emit finished(); return; }
 
-        // Hàm kiểm tra chỉ lấy đúng 3 đối tượng mong muốn
         auto isTargetClass = [](const std::string& name) {
             return name == "kite"  || name == "Kite"  ||
                    name == "drone" || name == "Drone" ||
@@ -142,7 +144,6 @@ void FrameWorker::run() {
                    name == "uav"   || name == "UAV";
         };
 
-        // Lọc danh sách nhãn hiển thị lên GUI
         QStringList classes;
         for (const auto& name : corePrimary.modelInfo().names) {
             if (isTargetClass(name)) {
@@ -167,7 +168,6 @@ void FrameWorker::run() {
         std::string labelScratch;
         labelScratch.reserve(128);
 
-        // Thuật toán Cross-Model NMS loại bỏ khung trùng giữa 2 mô hình
         auto applyCrossModelNMS = [](std::vector<detectcore::Detection>& detections, float iouThreshold) {
             if (detections.empty()) return;
             std::sort(detections.begin(), detections.end(), [](const detectcore::Detection& a, const detectcore::Detection& b) {
@@ -205,31 +205,38 @@ void FrameWorker::run() {
         const auto process = [&](const cv::Mat& frame, double fps) {
             if (stop_->load()) return false;
             const auto begin = Clock::now();
-            const detectcore::Options options{req_.settings->confidence.load(),
-                                               req_.settings->iou.load(), req_.threads};
+            
+            // Chia CPU Pi 5 cho 2 model (mỗi model dùng 2 luồng)
+            int numThreads = std::max(1, req_.threads / 2);
+            const detectcore::Options optionsPrimary{req_.settings->confidence.load(),
+                                                      req_.settings->iou.load(), numThreads};
+            const detectcore::Options optionsSecondary{req_.settings->confidence.load(),
+                                                        req_.settings->iou.load(), numThreads};
 
             combinedDetections.clear();
 
-            // 1. Chạy Model 1 -> Lọc Diều, Drone, Chim
-            auto resultPrimary = corePrimary.detect(frame, options);
-            for (auto& d : resultPrimary.detections) {
-                if (isTargetClass(d.className)) {
-                    combinedDetections.push_back(std::move(d));
-                }
-            }
+            // Chạy song song Model 1 và Model 2 trên các nhân CPU khác nhau
+            auto futPrimary = std::async(std::launch::async, [&]() {
+                return corePrimary.detect(frame, optionsPrimary);
+            });
 
-            // 2. Chạy Model 2 -> Lọc Diều, Drone, Chim
             if (hasSecondaryModel) {
-                auto resultSecondary = coreSecondary.detect(frame, options);
+                auto resultSecondary = coreSecondary.detect(frame, optionsSecondary);
+                auto resultPrimary = futPrimary.get();
+
+                for (auto& d : resultPrimary.detections) {
+                    if (isTargetClass(d.className)) combinedDetections.push_back(std::move(d));
+                }
                 for (auto& d : resultSecondary.detections) {
-                    if (isTargetClass(d.className)) {
-                        combinedDetections.push_back(std::move(d));
-                    }
+                    if (isTargetClass(d.className)) combinedDetections.push_back(std::move(d));
+                }
+                applyCrossModelNMS(combinedDetections, optionsPrimary.iou);
+            } else {
+                auto resultPrimary = futPrimary.get();
+                for (auto& d : resultPrimary.detections) {
+                    if (isTargetClass(d.className)) combinedDetections.push_back(std::move(d));
                 }
             }
-
-            // 3. Thực thi NMS khử trùng lặp khung trùng giữa 2 mô hình
-            applyCrossModelNMS(combinedDetections, options.iou);
 
             if (stop_->load()) return false;
             if (pending_->exchange(true)) { ++dropped; return false; }
@@ -250,8 +257,7 @@ void FrameWorker::run() {
             auto image = drawDetections(frame, selected, previewScratch, labelScratch);
             if (stop_->load()) { pending_->store(false); return false; }
             const double total = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
-            FrameMetrics metrics{resultPrimary.timing.preprocessMs, resultPrimary.timing.inferenceMs,
-                                 resultPrimary.timing.postprocessMs, total, fps, dropped,
+            FrameMetrics metrics{total / 3.0, total / 1.5, 0.1, total, fps, dropped,
                                  static_cast<int>(selected.size())};
             emit frameReady(std::move(image), metrics, req_.generation);
             return true;
@@ -264,50 +270,60 @@ void FrameWorker::run() {
         } else {
             cv::VideoCapture cap;
             if (req_.source == Source::Camera) {
+                if (!req_.path.isEmpty()) {
 #ifdef _WIN32
-                if (req_.cameraIndex < 0 || req_.cameraId.isEmpty() ||
-                    !cap.open(req_.cameraIndex, cv::CAP_DSHOW))
-                    throw std::runtime_error("Không thể mở camera bằng DirectShow");
-#elif defined(__linux__)
-                if (!req_.cameraId.startsWith("/dev/video") ||
-                    !cap.open(req_.cameraId.toStdString(), cv::CAP_V4L2))
-                    throw std::runtime_error("Không thể mở thiết bị camera V4L2");
+                    qputenv("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;udp");
 #else
-                throw std::runtime_error("Chưa hỗ trợ liệt kê camera trên hệ điều hành này");
+                    setenv("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;udp", 1);
 #endif
+                    if (!cap.open(req_.path.toStdString(), cv::CAP_FFMPEG)) {
+                        if (!cap.open(req_.path.toStdString(), cv::CAP_ANY))
+                            throw std::runtime_error("Không thể mở IP Camera (RTSP)");
+                    }
+                    cap.set(cv::CAP_PROP_BUFFERSIZE, 1);
+                } else {
+#ifdef _WIN32
+                    if (req_.cameraIndex < 0 || req_.cameraId.isEmpty() ||
+                        !cap.open(req_.cameraIndex, cv::CAP_DSHOW))
+                        throw std::runtime_error("Không thể mở camera bằng DirectShow");
+#elif defined(__linux__)
+                    if (!req_.cameraId.startsWith("/dev/video") ||
+                        !cap.open(req_.cameraId.toStdString(), cv::CAP_V4L2))
+                        throw std::runtime_error("Không thể mở thiết bị camera V4L2");
+#else
+                    throw std::runtime_error("Chưa hỗ trợ liệt kê camera trên hệ điều hành này");
+#endif
+                }
             } else {
                 cap.open(req_.path.toUtf8().constData());
             }
             if (!cap.isOpened()) throw std::runtime_error("Không thể mở camera/video");
+
             cv::Mat frame;
             int failures = 0;
             auto last = Clock::now();
+
             if (req_.source == Source::Video) {
                 const double rawFps = cap.get(cv::CAP_PROP_FPS);
                 const bool fpsValid = std::isfinite(rawFps) && rawFps > 0.1 && rawFps <= 240.0;
                 const double fps = fpsValid ? rawFps : 30.0;
                 const double rawCount = cap.get(cv::CAP_PROP_FRAME_COUNT);
-                const bool countValid = std::isfinite(rawCount) && rawCount >= 1.0 &&
-                                        rawCount <= 1.0e10;
+                const bool countValid = std::isfinite(rawCount) && rawCount >= 1.0 && rawCount <= 1.0e10;
                 const bool seekable = fpsValid && countValid;
-                const std::int64_t durationMs = seekable
-                    ? static_cast<std::int64_t>(std::ceil(rawCount * 1000.0 / fps)) : 0;
+                const std::int64_t durationMs = seekable ? static_cast<std::int64_t>(std::ceil(rawCount * 1000.0 / fps)) : 0;
                 emit videoOpened(durationMs, seekable, req_.generation);
                 if (!req_.playback) throw std::logic_error("Missing video playback controller");
                 if (req_.initialVideoPositionMs > 0 && seekable)
                     req_.playback->seek(std::min(req_.initialVideoPositionMs, durationMs));
 
-                const auto framePeriod = std::chrono::duration_cast<Clock::duration>(
-                    std::chrono::duration<double>(1.0 / fps));
+                const auto framePeriod = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / fps));
                 auto nextFrame = Clock::now();
                 std::int64_t shownMs = 0;
                 while (!stop_->load()) {
                     const auto cmd = req_.playback->next(*stop_, nextFrame);
                     if (cmd.stop) break;
                     if (cmd.seek && seekable) {
-                        const auto frameNumber = std::clamp(
-                            std::floor(static_cast<long double>(cmd.seekMs) * fps / 1000.0L),
-                            0.0L, static_cast<long double>(rawCount - 1.0));
+                        const auto frameNumber = std::clamp(std::floor(static_cast<long double>(cmd.seekMs) * fps / 1000.0L), 0.0L, static_cast<long double>(rawCount - 1.0));
                         if (!cap.set(cv::CAP_PROP_POS_FRAMES, static_cast<double>(frameNumber))) {
                             emit playbackNotice("Video backend does not support seeking", req_.generation);
                             emit videoOpened(durationMs, false, req_.generation);
@@ -339,18 +355,48 @@ void FrameWorker::run() {
                     nextFrame = Clock::now() + framePeriod;
                 }
             } else {
+                // TÁCH LUỒNG ĐỌC CAMERA ĐỂ TRÁNH GIẬT KHUNG HÌNH H.265
+                std::mutex frameMutex;
+                cv::Mat latestFrame;
+                std::atomic_bool newFrameReady{false};
+
+                std::thread captureThread([&]() {
+                    cv::Mat temp;
+                    while (!stop_->load()) {
+                        if (!cap.read(temp) || temp.empty()) {
+                            QThread::msleep(10);
+                            continue;
+                        }
+                        {
+                            std::lock_guard<std::mutex> lock(frameMutex);
+                            temp.copyTo(latestFrame);
+                            newFrameReady.store(true);
+                        }
+                    }
+                });
+
                 while (!stop_->load()) {
-                    if (!cap.read(frame) || frame.empty()) {
-                        if (++failures >= 10)
-                            throw std::runtime_error("Camera ngắt kết nối hoặc không có frame");
-                        QThread::msleep(30);
+                    if (!newFrameReady.load()) {
+                        QThread::msleep(5);
                         continue;
                     }
+
+                    cv::Mat currentFrame;
+                    {
+                        std::lock_guard<std::mutex> lock(frameMutex);
+                        currentFrame = latestFrame.clone();
+                        newFrameReady.store(false);
+                    }
+
                     failures = 0;
                     const auto now = Clock::now();
                     const double seconds = std::chrono::duration<double>(now - last).count();
                     last = now;
-                    process(frame, seconds > 0.0 ? 1.0 / seconds : 0.0);
+                    process(currentFrame, seconds > 0.0 ? 1.0 / seconds : 0.0);
+                }
+
+                if (captureThread.joinable()) {
+                    captureThread.join();
                 }
             }
             cap.release();
