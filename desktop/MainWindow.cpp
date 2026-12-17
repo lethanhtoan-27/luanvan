@@ -31,6 +31,9 @@
 #include <QWidget>
 #include <algorithm>
 #include <utility>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 
 namespace {
 void showWarning(QWidget* parent, const QString& title, const QString& message) {
@@ -354,22 +357,87 @@ MainWindow::MainWindow() {
         if (!path.isEmpty()) start(FrameWorker::Source::Video, path);
     });
 
-    // Nút mở 2 IP Camera (RTSP) cùng lúc
+// Nút mở IP Camera: chỉ cần nhập Địa chỉ IP và Mật khẩu
     addButton("IP Cam", [this] {
-        bool ok1 = false;
-        const QString rtsp1 = QInputDialog::getText(
-            this, tr("Camera 1 (Nửa trên màn hình)"),
-            tr("Nhập RTSP Link Camera 1:"),
-            QLineEdit::Normal, "rtsp://admin:doandiem4.0@10.6.3.6:554/onvif2", &ok1).trimmed();
-        if (!ok1 || rtsp1.isEmpty()) return;
+        QDialog dlg(this);
+        dlg.setWindowTitle(tr("Kết nối IP Camera (RTSP)"));
+        dlg.setMinimumWidth(460);
+        dlg.setStyleSheet(R"QSS(
+            QDialog {
+                background-color: #f4f6f8;
+            }
+            QLabel {
+                color: #111827;
+                font-size: 13px;
+                font-weight: 500;
+                background: transparent;
+            }
+            QLineEdit {
+                background-color: #ffffff;
+                color: #000000;
+                border: 1px solid #9ca3af;
+                border-radius: 5px;
+                padding: 6px 8px;
+                font-size: 13px;
+            }
+            QLineEdit:focus {
+                border: 2px solid #2475e6;
+            }
+            QPushButton {
+                background-color: #2475e6;
+                color: #ffffff;
+                border: 1px solid #1d64c8;
+                border-radius: 5px;
+                padding: 6px 18px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: #1d64c8;
+            }
+        )QSS");
 
-        bool ok2 = false;
-        const QString rtsp2 = QInputDialog::getText(
-            this, tr("Camera 2 (Nửa dưới màn hình)"),
-            tr("Nhập RTSP Link Camera 2 (Bỏ trống nếu chỉ dùng 1 Camera):"),
-            QLineEdit::Normal, "", &ok2).trimmed();
+        auto* layout = new QFormLayout(&dlg);
+        layout->setSpacing(10);
 
-        start(FrameWorker::Source::Camera, rtsp1, ok2 ? rtsp2 : QString());
+        // Camera 1
+        auto* ip1Edit = new QLineEdit("192.168.0.6", &dlg);
+        ip1Edit->setPlaceholderText("Ví dụ: 192.168.1.10 (bỏ trống nếu dùng USB Cam 1)");
+        auto* pass1Edit = new QLineEdit("doandiem4.0", &dlg);
+        pass1Edit->setEchoMode(QLineEdit::PasswordEchoOnEdit);
+
+        layout->addRow(new QLabel("<b style='color:#0f4c81; font-size:14px;'>Camera 1</b>", &dlg));
+        layout->addRow(tr("Địa chỉ IP :"), ip1Edit);
+        layout->addRow(tr("Mật khẩu:"), pass1Edit);
+
+        // Camera 2
+        auto* ip2Edit = new QLineEdit("", &dlg);
+        ip2Edit->setPlaceholderText("Bỏ trống nếu dùng USB Cam 2 / chỉ 1 Cam");
+        auto* pass2Edit = new QLineEdit("doandiem4.0", &dlg);
+        pass2Edit->setEchoMode(QLineEdit::PasswordEchoOnEdit);
+
+        layout->addRow(new QLabel("<b style='color:#0f4c81; font-size:14px;'>Camera 2</b>", &dlg));
+        layout->addRow(tr("Địa chỉ IP :"), ip2Edit);
+        layout->addRow(tr("Mật khẩu:"), pass2Edit);
+
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+        layout->addRow(buttons);
+        connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+
+        if (dlg.exec() != QDialog::Accepted) return;
+
+        auto buildRtsp = [](const QString& ip, const QString& pass) -> QString {
+            const QString cleanIp = ip.trimmed();
+            if (cleanIp.isEmpty()) return QString();
+            // Nếu bạn lỡ dán nguyên link rtsp://... thì vẫn giữ nguyên
+            if (cleanIp.startsWith("rtsp://", Qt::CaseInsensitive)) return cleanIp;
+            return QString("rtsp://admin:%1@%2:554/onvif2").arg(pass.trimmed(), cleanIp);
+        };
+
+        const QString rtsp1 = buildRtsp(ip1Edit->text(), pass1Edit->text());
+        const QString rtsp2 = buildRtsp(ip2Edit->text(), pass2Edit->text());
+
+        start(FrameWorker::Source::Camera, rtsp1, rtsp2);
     });
 
     // Chọn USB Camera 1 (Nửa trên)
@@ -726,24 +794,30 @@ void MainWindow::start(FrameWorker::Source source, const QString& path, const QS
     if (source == FrameWorker::Source::Video)
         req.playback = std::make_shared<VideoPlayback>();
 
-    if (source == FrameWorker::Source::Camera && path.isEmpty()) {
-        const QString wanted1 = cameraCombo_->currentData().toString();
-        const auto found1 = std::find_if(cameraDevices_.cbegin(), cameraDevices_.cend(),
-            [&](const CameraDevice& d) { return d.id == wanted1; });
-        if (found1 == cameraDevices_.cend()) {
-            statusBar()->showMessage("Camera 1 đã ngắt kết nối");
-            return;
+ if (source == FrameWorker::Source::Camera) {
+        // Nếu Cam 1 KHÔNG nhập RTSP -> lấy USB Camera 1 đang chọn ở ô Cam 1
+        if (path.isEmpty()) {
+            const QString wanted1 = cameraCombo_->currentData().toString();
+            const auto found1 = std::find_if(cameraDevices_.cbegin(), cameraDevices_.cend(),
+                [&](const CameraDevice& d) { return d.id == wanted1; });
+            if (found1 == cameraDevices_.cend()) {
+                statusBar()->showMessage("Camera 1 chưa chọn RTSP và không tìm thấy USB Camera 1");
+                return;
+            }
+            req.cameraId = found1->id;
+            req.cameraIndex = found1->backendIndex;
         }
-        req.cameraId = found1->id;
-        req.cameraIndex = found1->backendIndex;
 
-        const QString wanted2 = cameraCombo2_->currentData().toString();
-        if (!wanted2.isEmpty() && wanted2 != wanted1) {
-            const auto found2 = std::find_if(cameraDevices_.cbegin(), cameraDevices_.cend(),
-                [&](const CameraDevice& d) { return d.id == wanted2; });
-            if (found2 != cameraDevices_.cend()) {
-                req.cameraId2 = found2->id;
-                req.cameraIndex2 = found2->backendIndex;
+        // Nếu Cam 2 KHÔNG nhập RTSP -> lấy USB Camera 2 đang chọn ở ô Cam 2 (nếu không phải None)
+        if (path2.isEmpty()) {
+            const QString wanted2 = cameraCombo2_->currentData().toString();
+            if (!wanted2.isEmpty() && wanted2 != req.cameraId) {
+                const auto found2 = std::find_if(cameraDevices_.cbegin(), cameraDevices_.cend(),
+                    [&](const CameraDevice& d) { return d.id == wanted2; });
+                if (found2 != cameraDevices_.cend()) {
+                    req.cameraId2 = found2->id;
+                    req.cameraIndex2 = found2->backendIndex;
+                }
             }
         }
     }
