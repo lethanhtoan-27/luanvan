@@ -56,6 +56,22 @@ QStringList missingModelFiles(const QString& directory) {
     return missing;
 }
 
+QString findDefaultModelDir() {
+    const QStringList candidates = {
+        "/home/raspberrypi5/Desktop/luanvan/models/model/drone_ncnn_model",
+        QDir::currentPath() + "/../models/model/drone_ncnn_model",
+        "/home/raspberrypi5/Desktop/luanvan/models/model/yolo26n_ncnn_model",
+        QDir::currentPath() + "/../models/model/yolo26n_ncnn_model",
+        "/home/raspberrypi5/Desktop/luanvan/models/drone_ncnn_model",
+        QDir::currentPath() + "/../models/drone_ncnn_model"
+    };
+    for (const QString& path : candidates) {
+        if (QDir(path).exists() && missingModelFiles(path).isEmpty())
+            return QDir(path).absolutePath();
+    }
+    return candidates.first();
+}
+
 QIcon toolbarIcon(bool camera, bool refresh) {
     QPixmap pixels(44, 44);
     pixels.fill(Qt::transparent);
@@ -217,7 +233,7 @@ QString formatVideoTime(qint64 ms) {
 }
 
 ImageView::ImageView(QWidget* parent) : QWidget(parent) {
-    setMinimumSize(400, 260);
+    setMinimumSize(360, 240);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 }
 void ImageView::setImage(QImage image) {
@@ -230,7 +246,7 @@ void ImageView::paintEvent(QPaintEvent*) {
     if (image_.isNull()) {
         painter.setPen(QColor("#9eacbc"));
         painter.drawText(rect(), Qt::AlignCenter,
-                         tr("Load an NCNN model, then open an image, video or camera"));
+                         tr("Chọn 1 hoặc 2 Camera (USB / IP RTSP), Video hoặc Ảnh để bắt đầu"));
         return;
     }
     const QSize fitted = image_.size().scaled(size(), Qt::KeepAspectRatio);
@@ -241,14 +257,15 @@ void ImageView::paintEvent(QPaintEvent*) {
 
 MainWindow::MainWindow() {
     qRegisterMetaType<FrameMetrics>("FrameMetrics");
-    setWindowTitle("ObjectDetectCore | NCNN CPU");
-    resize(1560, 850);
-    setMinimumSize(990, 630);
+    setWindowTitle("ObjectDetectCore | NCNN CPU (Dual Camera)");
+    model_ = findDefaultModelDir();
+    resize(1024, 600);
+    setMinimumSize(860, 520);
     setStyleSheet(R"QSS(
         QMainWindow, QWidget#content { background: #192633; color: #eaf2fb; }
         QLabel { color: #eaf2fb; background: transparent; }
         QPushButton { color: white; background: #2475e6; border: 1px solid #3180ef;
-                      border-radius: 5px; padding: 9px 14px; font-weight: 600; }
+                      border-radius: 5px; padding: 6px 9px; font-weight: 600; font-size: 12px; }
         QPushButton:hover { background: #398bf7; }
         QPushButton:pressed { background: #145bc1; }
         QPushButton:disabled { color: #8894a5; background: #283745; border-color: #364758; }
@@ -256,16 +273,16 @@ MainWindow::MainWindow() {
         QPushButton#refresh:hover { background: #35516a; }
         QLineEdit#classSearch { background: #293846; color: #eaf2fb;
                     border: 1px solid #405367; border-radius: 5px;
-                    padding: 7px 8px; selection-background-color: #256fda; }
-        QPushButton#classAction { padding: 6px 8px; font-weight: 400; }
+                    padding: 6px 8px; selection-background-color: #256fda; }
+        QPushButton#classAction { padding: 5px 7px; font-weight: 400; }
         QComboBox, QDoubleSpinBox, QSpinBox { background: #253442; color: #f1f6fa;
-                    border: 1px solid #35495a; border-radius: 5px; padding: 7px 9px;
-                    min-height: 18px; selection-background-color: #256fda; }
+                    border: 1px solid #35495a; border-radius: 5px; padding: 5px 7px;
+                    min-height: 18px; selection-background-color: #256fda; font-size: 12px; }
         QWidget#stepperContainer { background: #253442;
                     border: 1px solid #35495a; border-radius: 5px; }
         QDoubleSpinBox#spinValue, QSpinBox#spinValue { background: transparent;
                     color: #f1f6fa; border: 0; border-radius: 0;
-                    padding: 6px 6px; min-height: 18px;
+                    padding: 5px 6px; min-height: 18px;
                     selection-background-color: #256fda; }
         QToolButton#spinStep { background: #304456; color: #f1f6fa;
                     border: 0; border-left: 1px solid #40576b; border-radius: 0;
@@ -273,11 +290,11 @@ MainWindow::MainWindow() {
         QToolButton#spinStep:hover { background: #3b5872; }
         QToolButton#spinStep:pressed { background: #1b6bd3; }
         QToolButton#spinStep:disabled { background: #263542; color: #718397; }
-        QComboBox::drop-down { border: 0; width: 22px; }
+        QComboBox::drop-down { border: 0; width: 20px; }
         QComboBox QAbstractItemView { background: #233241; color: white;
                     border: 1px solid #44607a; selection-background-color: #286dcd; }
-        QGroupBox { border: 1px solid #344859; border-radius: 5px; margin-top: 10px;
-                    padding: 13px 9px 9px 9px; font-weight: 600; color: #eaf2fb; }
+        QGroupBox { border: 1px solid #344859; border-radius: 5px; margin-top: 9px;
+                    padding: 12px 8px 8px 8px; font-weight: 600; color: #eaf2fb; }
         QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left;
                     left: 10px; padding: 0px 5px; }
         QScrollArea { background: #192633; border: 0; }
@@ -309,94 +326,110 @@ MainWindow::MainWindow() {
     content->setObjectName("content");
     setCentralWidget(content);
     auto* root = new QVBoxLayout(content);
-    root->setContentsMargins(10, 7, 10, 5);
-    root->setSpacing(11);
+    root->setContentsMargins(8, 6, 8, 4);
+    root->setSpacing(8);
 
     auto* toolbar = new QHBoxLayout;
-    toolbar->setSpacing(12);
-    toolbar->addStretch();
+    toolbar->setSpacing(6);
     auto addButton = [&](const QString& label, auto action) {
         auto* button = new QPushButton(label, content);
         toolbar->addWidget(button);
         connect(button, &QPushButton::clicked, this, action);
         return button;
     };
-    addButton("Load model", [this] {
-        const QString selected = QFileDialog::getExistingDirectory(this, "NCNN model directory", model_);
-        if (selected.isEmpty()) return;
-        const QStringList missing = missingModelFiles(selected);
-        if (!missing.isEmpty()) {
-            showWarning(this, "Invalid NCNN model directory",
-                        "The selected directory is missing:\n" + missing.join("\n") +
-                        "\n\nSelect the folder containing all four model files "
-                        "(for example, models/yolo26n_ncnn_model).");
-            return;
-        }
-        model_ = selected;
-        modelLabel_->setText("Selected: " + QFileInfo(model_).fileName());
-        statusBar()->showMessage("Model selected; applied on the next start");
-    });
-    auto* refreshWindowButton = addButton("Refresh Window", [this] { refreshWindow(); });
+
+    auto* refreshWindowButton = addButton("Refresh", [this] { refreshWindow(); });
     refreshWindowButton->setIcon(toolbarIcon(false, true));
-    refreshWindowButton->setIconSize(QSize(19, 19));
-    refreshWindowButton->setToolTip("Reprocess the image or restart the current video/camera worker");
-    addButton("Open image...", [this] {
+    refreshWindowButton->setIconSize(QSize(16, 16));
+    refreshWindowButton->setToolTip("Làm mới luồng hình ảnh hiện tại");
+
+    addButton("Image", [this] {
         const QString path = QFileDialog::getOpenFileName(this, "Select image", {},
                                                           "Images (*.png *.jpg *.jpeg *.bmp *.webp)");
         if (!path.isEmpty()) start(FrameWorker::Source::Image, path);
     });
-    addButton("Open Video", [this] {
+    addButton("Video", [this] {
         const QString path = QFileDialog::getOpenFileName(this, "Select video", {},
                                                           "Videos (*.mp4 *.avi *.mkv *.mov *.wmv)");
         if (!path.isEmpty()) start(FrameWorker::Source::Video, path);
     });
 
-    addButton("Open IP Camera", [this] {
-        bool ok;
-        QString text = QInputDialog::getText(this, tr("Mở luồng mạng camera"),
-                                             tr("Nhập RTSP Link (ví dụ: rtsp://admin:12345678@192.168.1.15:554/onvif1):"),
-                                             QLineEdit::Normal, "rtsp://admin:doandiem4.0@192.168.0.4:554/onvif1", &ok);
-        if (ok && !text.isEmpty()) {
-            start(FrameWorker::Source::Camera, text);
-        }
+    // Nút mở 2 IP Camera (RTSP) cùng lúc
+    addButton("IP Cam", [this] {
+        bool ok1 = false;
+        const QString rtsp1 = QInputDialog::getText(
+            this, tr("Camera 1 (Nửa trên màn hình)"),
+            tr("Nhập RTSP Link Camera 1:"),
+            QLineEdit::Normal, "rtsp://admin:doandiem4.0@10.6.3.6:554/onvif2", &ok1).trimmed();
+        if (!ok1 || rtsp1.isEmpty()) return;
+
+        bool ok2 = false;
+        const QString rtsp2 = QInputDialog::getText(
+            this, tr("Camera 2 (Nửa dưới màn hình)"),
+            tr("Nhập RTSP Link Camera 2 (Bỏ trống nếu chỉ dùng 1 Camera):"),
+            QLineEdit::Normal, "", &ok2).trimmed();
+
+        start(FrameWorker::Source::Camera, rtsp1, ok2 ? rtsp2 : QString());
     });
 
+    // Chọn USB Camera 1 (Nửa trên)
+    auto* cam1Label = new QLabel("Cam 1:", content);
+    cam1Label->setStyleSheet("color: #63c7ff; font-weight: 600;");
+    toolbar->addWidget(cam1Label);
     cameraCombo_ = new QComboBox(content);
-    cameraCombo_->setMinimumWidth(130);
-    cameraCombo_->setMaximumWidth(270);
+    cameraCombo_->setMinimumWidth(95);
+    cameraCombo_->setMaximumWidth(145);
     cameraCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    cameraCombo_->setMinimumContentsLength(13);
-    cameraCombo_->setToolTip("Camera device name (not OpenCV camera index)");
+    cameraCombo_->setMinimumContentsLength(8);
+    cameraCombo_->setToolTip("Camera 1 (Hiển thị nửa trên)");
     toolbar->addWidget(cameraCombo_);
+
+    // Chọn USB Camera 2 (Nửa dưới)
+    auto* cam2Label = new QLabel("Cam 2:", content);
+    cam2Label->setStyleSheet("color: #63c7ff; font-weight: 600;");
+    toolbar->addWidget(cam2Label);
+    cameraCombo2_ = new QComboBox(content);
+    cameraCombo2_->setMinimumWidth(95);
+    cameraCombo2_->setMaximumWidth(145);
+    cameraCombo2_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    cameraCombo2_->setMinimumContentsLength(8);
+    cameraCombo2_->setToolTip("Camera 2 (Hiển thị nửa dưới - chọn None nếu chỉ dùng 1 camera)");
+    toolbar->addWidget(cameraCombo2_);
+
     auto* refresh = addButton("", [this] { refreshCameras(); });
     refresh->setObjectName("refresh");
     refresh->setIcon(toolbarIcon(true, true));
-    refresh->setIconSize(QSize(22, 22));
-    refresh->setFixedSize(40, 37);
+    refresh->setIconSize(QSize(19, 19));
+    refresh->setFixedSize(34, 32);
     refresh->setAccessibleName("Refresh cameras");
-    refresh->setToolTip("Refresh connected cameras");
-    cameraButton_ = addButton("Start camera", [this] { startCamera(); });
+    refresh->setToolTip("Quét lại danh sách camera kết nối");
+
+    cameraButton_ = addButton("Start", [this] { startCamera(); });
     cameraButton_->setIcon(toolbarIcon(true, false));
-    cameraButton_->setIconSize(QSize(19, 19));
+    cameraButton_->setIconSize(QSize(16, 16));
+    toolbar->addStretch();
     root->addLayout(toolbar);
-    connect(cameraCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this](int) {
-                if (thread_ && !restart_ && !closing_ && stopFlag_ && !stopFlag_->load() &&
-                    activeSource_ == FrameWorker::Source::Camera &&
-                    !cameraCombo_->currentData().toString().isEmpty())
-                    start(FrameWorker::Source::Camera); 
-            });
+
+    auto restartIfActiveCamera = [this](int) {
+        if (thread_ && !restart_ && !closing_ && stopFlag_ && !stopFlag_->load() &&
+            activeSource_ == FrameWorker::Source::Camera && lastPath_.isEmpty() &&
+            !cameraCombo_->currentData().toString().isEmpty()) {
+            start(FrameWorker::Source::Camera);
+        }
+    };
+    connect(cameraCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, restartIfActiveCamera);
+    connect(cameraCombo2_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, restartIfActiveCamera);
 
     auto* workspace = new QHBoxLayout;
-    workspace->setSpacing(14);
+    workspace->setSpacing(10);
     viewer_ = new ImageView(content);
     workspace->addWidget(viewer_, 1);
 
     auto* panel = new QWidget(content);
-    panel->setFixedWidth(294);
+    panel->setFixedWidth(285);
     auto* right = new QVBoxLayout(panel);
     right->setContentsMargins(0, 0, 0, 0);
-    right->setSpacing(9);
+    right->setSpacing(8);
     workspace->addWidget(panel);
     root->addLayout(workspace, 1);
 
@@ -454,7 +487,7 @@ MainWindow::MainWindow() {
         if (videoPlayback_ && thread_ && activeSource_ == FrameWorker::Source::Video) {
             setVideoPaused(!videoPlayback_->isPaused());
         } else if (hasSource_ && lastSource_ == FrameWorker::Source::Video && !thread_) {
-            start(FrameWorker::Source::Video, lastPath_); 
+            start(FrameWorker::Source::Video, lastPath_);
         }
     });
     connect(videoStartButton_, &QToolButton::clicked, this, [this] { seekVideo(0); });
@@ -479,8 +512,8 @@ MainWindow::MainWindow() {
     auto* settingsBox = new QGroupBox("Detection settings", panel);
     auto* form = new QGridLayout(settingsBox);
     form->setHorizontalSpacing(8);
-    form->setVerticalSpacing(6);
-    form->setContentsMargins(7, 9, 7, 8);
+    form->setVerticalSpacing(5);
+    form->setContentsMargins(7, 8, 7, 7);
     auto makeFloat = [&](int row, const QString& name, double value) {
         form->addWidget(new QLabel(name, settingsBox), row, 0);
         auto* widget = new QDoubleSpinBox(settingsBox);
@@ -491,7 +524,7 @@ MainWindow::MainWindow() {
         form->addWidget(makeSteppingControl(settingsBox, widget, name), row, 1);
         return widget;
     };
-    conf_ = makeFloat(0, "Confidence", 0.25);
+    conf_ = makeFloat(0, "Confidence", 0.6);
     iou_ = makeFloat(1, "IoU", 0.45);
     form->addWidget(new QLabel("Max detections", settingsBox), 2, 0);
     maxDetections_ = new QSpinBox(settingsBox);
@@ -509,7 +542,7 @@ MainWindow::MainWindow() {
 
     auto* metricsBox = new QGroupBox("Live metrics", panel);
     auto* metricLayout = new QVBoxLayout(metricsBox);
-    metricLayout->setContentsMargins(9, 8, 9, 7);
+    metricLayout->setContentsMargins(9, 7, 9, 6);
     metricLayout->setSpacing(2);
     auto addMetric = [&](const QString& name) {
         auto* line = new QHBoxLayout;
@@ -522,21 +555,21 @@ MainWindow::MainWindow() {
         metricLayout->addLayout(line);
         return value;
     };
-    preprocessLabel_ = addMetric("Preprocess");
-    inferenceLabel_ = addMetric("Inference");
+    preprocessLabel_ = addMetric("Render / Prep");
+    inferenceLabel_ = addMetric("AI Inference");
     postprocessLabel_ = addMetric("Postprocess");
     totalLabel_ = addMetric("Total");
-    fpsLabel_ = addMetric("Throughput");
+    fpsLabel_ = addMetric("Display FPS");
     droppedLabel_ = addMetric("Dropped");
     detectionLabel_ = new QLabel("Detections: 0", metricsBox);
-    detectionLabel_->setStyleSheet("color: #3cc8f4; font-size: 16px; font-weight: 700; margin-top: 7px;");
+    detectionLabel_->setStyleSheet("color: #3cc8f4; font-size: 15px; font-weight: 700; margin-top: 5px;");
     metricLayout->addWidget(detectionLabel_);
     right->addWidget(metricsBox);
 
     auto* filterBox = new QGroupBox("Class filter", panel);
     auto* filterLayout = new QVBoxLayout(filterBox);
     filterLayout->setContentsMargins(5, 5, 5, 5);
-    filterLayout->setSpacing(6);
+    filterLayout->setSpacing(5);
     classSearch_ = new QLineEdit(filterBox);
     classSearch_->setObjectName("classSearch");
     classSearch_->setPlaceholderText("Search classes...");
@@ -570,7 +603,7 @@ MainWindow::MainWindow() {
     auto* classLayout = new QVBoxLayout(classContent_);
     classLayout->setSpacing(1);
     classLayout->setContentsMargins(4, 4, 4, 4);
-    classLayout->addWidget(new QLabel("Load a model to show classes", classContent_));
+    classLayout->addWidget(new QLabel("Auto Dual Model Ready", classContent_));
     classLayout->addStretch();
     scroll->setWidget(classContent_);
     filterLayout->addWidget(scroll);
@@ -579,11 +612,11 @@ MainWindow::MainWindow() {
     threads_ = new QSpinBox(panel);
     threads_->setRange(1, 32);
     threads_->setValue(4);
-    threads_->setToolTip("NCNN CPU threads (used on next start)");
     threads_->setVisible(false);
-    modelLabel_ = new QLabel("No model selected", this);
-    modelLabel_->setStyleSheet("color: #aabccb; padding-right: 10px;");
-    statusBar()->showMessage("Ready");
+
+    modelLabel_ = new QLabel("Auto Dual Model: Drone + YOLO26n", this);
+    modelLabel_->setStyleSheet("color: #63c7ff; font-weight: bold; padding-right: 8px;");
+    statusBar()->showMessage("Sẵn sàng - Hỗ trợ 2 Camera (Trên / Dưới)");
     statusBar()->addPermanentWidget(modelLabel_);
     refreshCameras();
 }
@@ -608,27 +641,45 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 }
 
 void MainWindow::refreshCameras() {
-    const QString previous = cameraCombo_->currentData().toString();
+    const QString prev1 = cameraCombo_->currentData().toString();
+    const QString prev2 = cameraCombo2_->currentData().toString();
     cameraDevices_ = enumerateCameras();
-    const QSignalBlocker block(cameraCombo_);
+
+    const QSignalBlocker block1(cameraCombo_);
+    const QSignalBlocker block2(cameraCombo2_);
     cameraCombo_->clear();
-    int selected = -1;
+    cameraCombo2_->clear();
+
+    cameraCombo2_->addItem("None (1 Cam)", QString());
+
+    int sel1 = -1;
+    int sel2 = 0;
+
     for (int i = 0; i < cameraDevices_.size(); ++i) {
         const auto& d = cameraDevices_[i];
         QString label = d.name;
         int duplicate = 0;
         for (int j = 0; j <= i; ++j) if (cameraDevices_[j].name == d.name) ++duplicate;
         if (duplicate > 1) label += QString(" (%1)").arg(duplicate);
+
         cameraCombo_->addItem(label, d.id);
         cameraCombo_->setItemData(i, d.name, Qt::ToolTipRole);
-        if (d.id == previous) selected = i;
+        if (d.id == prev1) sel1 = i;
+
+        cameraCombo2_->addItem(label, d.id);
+        cameraCombo2_->setItemData(i + 1, d.name, Qt::ToolTipRole);
+        if (!prev2.isEmpty() && d.id == prev2) sel2 = i + 1;
     }
+
     if (cameraDevices_.isEmpty()) {
-        cameraCombo_->addItem("No camera connected", QString());
+        cameraCombo_->addItem("No camera", QString());
         cameraCombo_->setEnabled(false);
+        cameraCombo2_->setEnabled(false);
     } else {
         cameraCombo_->setEnabled(true);
-        cameraCombo_->setCurrentIndex(selected < 0 ? 0 : selected);
+        cameraCombo2_->setEnabled(true);
+        cameraCombo_->setCurrentIndex(sel1 < 0 ? 0 : sel1);
+        cameraCombo2_->setCurrentIndex(sel2);
     }
     updateCameraButton();
 }
@@ -641,58 +692,65 @@ void MainWindow::startCamera() {
     }
     refreshCameras();
     if (cameraCombo_->currentData().toString().isEmpty()) {
-        statusBar()->showMessage("No camera available; connect a device and refresh");
+        statusBar()->showMessage("Không tìm thấy camera nào; hãy kết nối camera và thử lại");
         return;
     }
     start(FrameWorker::Source::Camera);
 }
 
-void MainWindow::start(FrameWorker::Source source, const QString& path) {
+void MainWindow::start(FrameWorker::Source source, const QString& path, const QString& path2) {
     if (closing_) return;
-    if (model_.isEmpty()) {
-        showWarning(this, "Model not selected",
-                    "Choose the NCNN model directory first.\n\n"
-                    "Use Load model and select the folder containing "
-                    "model.ncnn.param, model.ncnn.bin, detectcore.cfg and classes.txt.");
-        return;
+
+    if (model_.isEmpty() || !missingModelFiles(model_).isEmpty()) {
+        model_ = findDefaultModelDir();
     }
     const QStringList missing = missingModelFiles(model_);
     if (!missing.isEmpty()) {
         showWarning(this, "NCNN model files missing",
-                    "The selected model directory is missing:\n" + missing.join("\n") +
-                    "\n\nSelect a complete model using Load model.");
+                    "Thiếu các file model trong thư mục:\n" + model_ + "\n\n" + missing.join("\n"));
         return;
     }
     if (source != FrameWorker::Source::Camera && path.isEmpty()) {
         statusBar()->showMessage("Choose an image or video first");
         return;
     }
+
     FrameWorker::Request req;
     req.source = source;
     req.path = path;
+    req.path2 = path2;
     req.modelDirectory = model_;
     req.threads = threads_->value();
     req.generation = ++generation_;
     req.settings = settings_;
     if (source == FrameWorker::Source::Video)
         req.playback = std::make_shared<VideoPlayback>();
-        
-    if (source == FrameWorker::Source::Camera) {
-        if (path.isEmpty()) { 
-            const QString wanted = cameraCombo_->currentData().toString();
-            const auto found = std::find_if(cameraDevices_.cbegin(), cameraDevices_.cend(),
-                             [&](const CameraDevice& d) { return d.id == wanted; });
-            if (found == cameraDevices_.cend()) {
-                statusBar()->showMessage("Selected camera has been disconnected");
-                return;
+
+    if (source == FrameWorker::Source::Camera && path.isEmpty()) {
+        const QString wanted1 = cameraCombo_->currentData().toString();
+        const auto found1 = std::find_if(cameraDevices_.cbegin(), cameraDevices_.cend(),
+            [&](const CameraDevice& d) { return d.id == wanted1; });
+        if (found1 == cameraDevices_.cend()) {
+            statusBar()->showMessage("Camera 1 đã ngắt kết nối");
+            return;
+        }
+        req.cameraId = found1->id;
+        req.cameraIndex = found1->backendIndex;
+
+        const QString wanted2 = cameraCombo2_->currentData().toString();
+        if (!wanted2.isEmpty() && wanted2 != wanted1) {
+            const auto found2 = std::find_if(cameraDevices_.cbegin(), cameraDevices_.cend(),
+                [&](const CameraDevice& d) { return d.id == wanted2; });
+            if (found2 != cameraDevices_.cend()) {
+                req.cameraId2 = found2->id;
+                req.cameraIndex2 = found2->backendIndex;
             }
-            req.cameraId = found->id;
-            req.cameraIndex = found->backendIndex;
         }
     }
-    
+
     lastSource_ = source;
     lastPath_ = path;
+    lastPath2_ = path2;
     hasSource_ = true;
     if (thread_) {
         next_ = std::move(req);
@@ -700,7 +758,7 @@ void MainWindow::start(FrameWorker::Source source, const QString& path) {
         if (stopFlag_) stopFlag_->store(true);
         if (videoPlayback_) videoPlayback_->wake();
         updateVideoControls();
-        statusBar()->showMessage("Switching source; closing the previous capture...");
+        statusBar()->showMessage("Đang chuyển nguồn phát...");
         updateCameraButton();
         return;
     }
@@ -712,7 +770,7 @@ void MainWindow::stop() {
     if (stopFlag_) stopFlag_->store(true);
     if (videoPlayback_) videoPlayback_->wake();
     updateVideoControls();
-    statusBar()->showMessage("Stopping capture and releasing model...");
+    statusBar()->showMessage("Đang dừng camera...");
     updateCameraButton();
 }
 
@@ -728,17 +786,17 @@ void MainWindow::refreshWindow() {
         statusBar()->showMessage("Camera disconnected; refresh the camera list first");
         return;
     }
-    statusBar()->showMessage("Refreshing detection and releasing the previous worker...");
+    statusBar()->showMessage("Đang khởi động lại luồng nhận diện...");
     if (lastSource_ == FrameWorker::Source::Video && videoPlayback_) {
         const qint64 position = videoPositionMs_;
         const bool paused = videoPlayback_->isPaused();
-        start(lastSource_, lastPath_);
+        start(lastSource_, lastPath_, lastPath2_);
         if (restart_) {
             next_.initialVideoPositionMs = position;
             next_.playback->setPaused(paused);
         }
     } else {
-        start(lastSource_, lastPath_);
+        start(lastSource_, lastPath_, lastPath2_);
     }
 }
 
@@ -746,7 +804,7 @@ void MainWindow::updateCameraButton() {
     if (!cameraButton_) return;
     const bool active = thread_ && !restart_ && activeSource_ == FrameWorker::Source::Camera &&
                         stopFlag_ && !stopFlag_->load();
-    cameraButton_->setText(active ? "Stop camera" : "Start camera");
+    cameraButton_->setText(active ? "Stop" : "Start");
     cameraButton_->setEnabled(active || !cameraDevices_.empty());
 }
 
@@ -808,7 +866,7 @@ void MainWindow::launch(FrameWorker::Request req) {
     connect(worker, &FrameWorker::error, this,
             [this, modelDirectory](const QString& message, int generation) {
                 if (generation == generation_ && !closing_) {
-                    clearPresentation(); 
+                    clearPresentation();
                     if (classModelDirectory_ != modelDirectory)
                         showClasses({}, modelDirectory);
                     statusBar()->showMessage("Error: " + message);
@@ -831,7 +889,7 @@ void MainWindow::launch(FrameWorker::Request req) {
             updateVideoControls();
         }
     });
-    statusBar()->showMessage("Loading model and opening source in worker...");
+    statusBar()->showMessage("Đang kết nối camera và khởi chạy AI...");
     updateCameraButton();
     updateVideoControls();
     thread->start();
@@ -849,7 +907,7 @@ void MainWindow::seekVideo(qint64 positionMs) {
         !videoSeekable_ || videoDurationMs_ <= 0 ||
         (stopFlag_ && stopFlag_->load())) return;
     const qint64 target = std::clamp<qint64>(positionMs, 0, videoDurationMs_ - 1);
-    displayVideoPosition(target); 
+    displayVideoPosition(target);
     videoPlayback_->seek(target);
 }
 

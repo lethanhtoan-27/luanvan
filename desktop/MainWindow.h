@@ -42,7 +42,7 @@ protected:
 private:
     void refreshCameras();
     void startCamera();
-    void start(FrameWorker::Source source, const QString& path = {});
+    void start(FrameWorker::Source source, const QString& path = {}, const QString& path2 = {});
     void stop();
     void launch(FrameWorker::Request request);
     void showMetrics(const FrameMetrics& metrics);
@@ -64,6 +64,7 @@ private:
     QLabel *fpsLabel_ = nullptr, *droppedLabel_ = nullptr, *detectionLabel_ = nullptr;
     QLabel* modelLabel_ = nullptr;
     QComboBox* cameraCombo_ = nullptr;
+    QComboBox* cameraCombo2_ = nullptr;
     QPushButton* cameraButton_ = nullptr;
     QWidget* videoBar_ = nullptr;
     QToolButton* playPauseButton_ = nullptr;
@@ -81,7 +82,7 @@ private:
     QVector<CameraDevice> cameraDevices_;
     QStringList classNames_;
     QString classModelDirectory_;
-    QString model_, lastPath_;
+    QString model_, lastPath_, lastPath2_;
     FrameWorker::Source lastSource_ = FrameWorker::Source::Image;
     FrameWorker::Source activeSource_ = FrameWorker::Source::Image;
     QPointer<QThread> thread_;

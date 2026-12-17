@@ -12,8 +12,6 @@
 #include <DetectCore.h>
 #include "VideoPlayback.h"
 
-// Live settings are shared with the GUI: atomic scalars + a short locked class set.
-// No Qt widgets or OpenCV capture objects are accessed across threads.
 struct LiveSettings {
     std::atomic<float> confidence{0.25f};
     std::atomic<float> iou{0.45f};
@@ -39,14 +37,17 @@ public:
     enum class Source { Image, Video, Camera };
     struct Request {
         Source source = Source::Image;
-        QString path;
-        QString cameraId; // Stable device ID from CameraDevices; on Linux a /dev/videoN path.
-        int cameraIndex = -1; // Resolved DirectShow position; not exposed to the UI.
+        QString path;            // Ảnh, Video hoặc RTSP link Camera 1
+        QString path2;           // RTSP link Camera 2 (nếu dùng 2 IP Camera)
+        QString cameraId;        // Thiết bị USB Camera 1 (/dev/videoX)
+        int cameraIndex = -1;    // Index Camera 1 (Windows)
+        QString cameraId2;       // Thiết bị USB Camera 2 (/dev/videoY) - rỗng nếu chỉ dùng 1 cam
+        int cameraIndex2 = -1;   // Index Camera 2 (Windows)
         QString modelDirectory;
         int threads = 4;
         int generation = 0;
         std::shared_ptr<LiveSettings> settings;
-        std::shared_ptr<VideoPlayback> playback; // Non-null for Video only.
+        std::shared_ptr<VideoPlayback> playback;
         std::int64_t initialVideoPositionMs = 0;
     };
     FrameWorker(Request request, std::shared_ptr<std::atomic_bool> stop,
